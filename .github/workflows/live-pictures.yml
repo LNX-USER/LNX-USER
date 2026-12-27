@@ -1,0 +1,50 @@
+name: Live pictures
+
+# Redraws the two pictures with live numbers and keeps them in the `live` branch,
+# which always holds a single commit, so the history of `main` stays clean.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['profile/**', '.github/workflows/live-pictures.yml']
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: live-pictures
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Take the previous numbers
+        run: |
+          if git fetch --depth=1 origin live; then
+            git show FETCH_HEAD:stats.json > /tmp/stats.json && cp /tmp/stats.json profile/data/stats.json
+          fi
+      - run: node profile/update.mjs
+      - run: node profile/build.mjs hook year
+      - name: Publish to the live branch
+        run: |
+          mkdir /tmp/live
+          cp assets/hook.svg assets/year.svg profile/data/stats.json /tmp/live/
+          cd /tmp/live
+          git init -q -b live
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Update live pictures"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # GitHub switches off schedules in repositories that stay quiet for 60 days
+      - name: Keep the schedule on
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/live-pictures.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
